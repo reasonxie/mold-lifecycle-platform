@@ -1,0 +1,961 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{ app_title }} · 极简实用版</title>
+  <link rel="stylesheet" href="/static/css/app.css">
+  <style>
+    .kpi-grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 18px; }
+    .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+    .dot.NORMAL { background: #10b981; }
+    .dot.YELLOW { background: #eab308; }
+    .dot.ORANGE { background: #f59e0b; }
+    .dot.RED { background: #dc2626; }
+    .subtabs { display: flex; gap: 8px; margin-bottom: 14px; }
+    .subtab {
+      padding: 8px 16px; border-radius: 9px; border: 1px solid #d5e0ec; background: #fff;
+      font-weight: 700; font-size: 13.5px; color: #475569; cursor: pointer;
+    }
+    .subtab.active { background: #1d63b8; color: #fff; border-color: #1d63b8; }
+    .dossier-drawer {
+      position: fixed; top: 0; right: -560px; width: 540px; max-width: 96vw; height: 100vh;
+      background: #fff; box-shadow: -10px 0 36px rgba(9, 25, 45, 0.22); z-index: 65;
+      transition: right 0.22s ease; display: flex; flex-direction: column;
+    }
+    .dossier-drawer.open { right: 0; }
+    .ai-fab {
+      position: fixed; right: 24px; bottom: 24px; z-index: 50;
+      background: linear-gradient(135deg, #0e2642, #1d63b8); color: #fff;
+      border: none; border-radius: 999px; padding: 12px 20px; font-size: 14px; font-weight: 700;
+      box-shadow: 0 10px 26px rgba(14, 38, 66, 0.3); cursor: pointer;
+    }
+    .ai-fab:hover { transform: translateY(-1px); }
+    .clickable-row { cursor: pointer; }
+    @media (max-width: 1000px) { .kpi-grid-4 { grid-template-columns: repeat(2, 1fr); } }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Clean 4-Menu Sidebar -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-sub">MOLD MANAGEMENT · 极简实用版</div>
+        <div class="brand-title">{{ app_title }}</div>
+      </div>
+
+      <nav class="nav-list">
+        <button class="nav-item active" data-tab="dashboard" onclick="openTab('dashboard')">① 首页看板</button>
+        <button class="nav-item" data-tab="molds" onclick="openTab('molds')">② 模具台账与找模</button>
+        <button class="nav-item" data-tab="ops" onclick="openTab('ops')">③ 维修、保养与备件</button>
+        <button class="nav-item" data-tab="kb" onclick="openTab('kb')">④ 知识库与 AI 防错</button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div style="font-size:11px;color:#8cb4de;">现场快捷入口</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+          <a class="term-link" href="/pda" target="_blank">现场扫码端</a>
+          <a class="term-link" href="/screen?org_id={{ active_org_id }}" target="_blank">电视大屏</a>
+        </div>
+        <div style="margin-top:8px;">
+          <label style="font-size:11px;color:#8cb4de;display:block;margin-bottom:3px;">当前工厂</label>
+          <select id="org-switcher" onchange="switchOrg()" style="width:100%;padding:6px 8px;border-radius:7px;background:rgba(255,255,255,0.1);color:#fff;border:1px solid rgba(148,184,224,0.3);font-size:12.5px;">
+            {% for o in orgs %}
+            <option value="{{ o.org_id }}" style="color:#0b2038;" {% if o.org_id == active_org_id %}selected{% endif %}>{{ o.org_name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Area -->
+    <div class="main-area">
+      <header class="topbar">
+        <div class="topbar-left">
+          <div id="page-heading" class="page-heading">首页看板</div>
+        </div>
+        <div class="topbar-right">
+          <a href="/screen?org_id={{ active_org_id }}" target="_blank" class="btn btn-sm btn-navy">全屏电视看板</a>
+          <a href="/pda" target="_blank" class="btn btn-sm btn-primary">打开扫码端</a>
+          <span style="font-size:13px;font-weight:600;color:#475569;">{{ user.full_name }}</span>
+          <button class="btn btn-sm" onclick="logout()">退出</button>
+        </div>
+      </header>
+
+      <main class="content">
+        <!-- TAB 1: Dashboard -->
+        <section id="tab-dashboard" class="section-view active">
+          <div class="kpi-grid-4" id="dash-kpis"></div>
+
+          <div class="grid-2">
+            <div class="panel">
+              <div class="panel-head">
+                <div class="panel-title">模次与保养预警（2.5万黄 / 2.8万橙 / 3.0万红）</div>
+                <button class="btn btn-sm" onclick="openTab('molds')">去录模次 / 导 Excel →</button>
+              </div>
+              <div class="tbl-wrap">
+                <table>
+                  <thead><tr><th>预警</th><th>模具（点开看一模一页）</th><th>模次进度</th><th>当前位置</th><th>快捷处理</th></tr></thead>
+                  <tbody id="dash-alert-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div style="display:flex;flex-direction:column;gap:16px;">
+              <div class="panel" style="margin-bottom:0;">
+                <div class="panel-head">
+                  <div class="panel-title">待修模具（急修置顶）</div>
+                  <button class="btn btn-sm btn-danger" onclick="openTab('ops')">去处理维修 →</button>
+                </div>
+                <div class="panel-body" id="dash-repairs-box">加载中...</div>
+              </div>
+
+              <div class="panel" style="margin-bottom:0;">
+                <div class="panel-head">
+                  <div class="panel-title">备品备件低库存提醒</div>
+                  <button class="btn btn-sm btn-amber" onclick="openTab('ops');setOpsSub('spares')">去补货 →</button>
+                </div>
+                <div class="panel-body" id="dash-shortages-box">加载中...</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 2: Molds + 3-Second Find + Rack Map + Excel Import -->
+        <section id="tab-molds" class="section-view">
+          <div class="panel">
+            <div class="panel-head">
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                <input id="mold-q" class="input" placeholder="3秒找模：输入模具号 / 名称 / 产品 / 货架" style="width:280px;" oninput="refreshMoldsView()">
+                <select id="mold-proc" class="input" onchange="refreshMoldsView()">
+                  <option value="">全部工艺</option>
+                  <option value="INJECTION">注塑</option>
+                  <option value="STAMPING">冲压</option>
+                  <option value="ASSEMBLY">组立/组装</option>
+                  <option value="PACKAGING">包装</option>
+                  <option value="DIECASTING">压铸</option>
+                </select>
+                <div style="display:flex;border:1px solid #cbd5e1;border-radius:8px;overflow:hidden;">
+                  <button id="vm-list" class="btn btn-sm btn-primary" style="border:none;border-radius:0;" onclick="setMoldViewMode('list')">列表</button>
+                  <button id="vm-map" class="btn btn-sm" style="border:none;border-radius:0;" onclick="setMoldViewMode('map')">货架地图</button>
+                </div>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button class="btn btn-primary" onclick="openModal('create-mold-modal')">+ 新增模具</button>
+                <button class="btn btn-navy" onclick="openModal('excel-modal')">导入 Excel 模次</button>
+                <a class="btn" href="/api/molds/qr-sheet/print" target="_blank">打印二维码</a>
+              </div>
+            </div>
+
+            <!-- List View -->
+            <div id="molds-list-view" class="tbl-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>状态</th><th>模具编号 / 名称</th><th>工艺</th><th>当前位置（货架/机台）</th>
+                    <th>模次进度</th><th>常用快捷动作</th>
+                  </tr>
+                </thead>
+                <tbody id="molds-tbody"></tbody>
+              </table>
+            </div>
+
+            <!-- Visual Rack Map View -->
+            <div id="molds-map-view" class="panel-body" style="display:none;"></div>
+          </div>
+        </section>
+
+        <!-- TAB 3: Repairs + PM + Spare Parts -->
+        <section id="tab-ops" class="section-view">
+          <div class="subtabs">
+            <button class="subtab active" id="st-repairs" onclick="setOpsSub('repairs')">维修单（待修 → 维修中 → 已完成）</button>
+            <button class="subtab" id="st-pms" onclick="setOpsSub('pms')">保养单（勾选完成自动清零模次）</button>
+            <button class="subtab" id="st-spares" onclick="setOpsSub('spares')">备品备件库存</button>
+          </div>
+
+          <!-- Sub 1: Repairs -->
+          <div id="ops-repairs" class="panel">
+            <div class="panel-head">
+              <div class="panel-title">故障维修工单</div>
+              <button class="btn btn-danger" onclick="openModal('report-modal')">+ 快速报修</button>
+            </div>
+            <div class="tbl-wrap">
+              <table>
+                <thead><tr><th>工单号</th><th>模具</th><th>状态</th><th>故障描述 / 根因对策</th><th>时间</th><th>操作</th></tr></thead>
+                <tbody id="ops-repairs-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Sub 2: PM -->
+          <div id="ops-pms" class="panel" style="display:none;">
+            <div class="panel-head"><div class="panel-title">模次保养工单</div></div>
+            <div class="tbl-wrap">
+              <table>
+                <thead><tr><th>保养单号</th><th>模具</th><th>保养规则</th><th>状态</th><th>操作</th></tr></thead>
+                <tbody id="ops-pms-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Sub 3: Spares -->
+          <div id="ops-spares" class="panel" style="display:none;">
+            <div class="panel-head">
+              <div class="panel-title">日常备品备件库存管理</div>
+              <button class="btn btn-primary btn-sm" onclick="openModal('create-spare-modal')">+ 新增备件</button>
+            </div>
+            <div class="tbl-wrap">
+              <table>
+                <thead><tr><th>编码</th><th>备件名称 / 规格</th><th>存放货位</th><th>当前库存</th><th>安全下限</th><th>状态</th><th>快捷出入库</th></tr></thead>
+                <tbody id="ops-spares-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 4: KB + Lesson Learn + AI Design Prevention -->
+        <section id="tab-kb" class="section-view">
+          <div class="subtabs">
+            <button class="subtab active" id="kbt-kb" onclick="setKbSub('kb')">故障知识库</button>
+            <button class="subtab" id="kbt-ll" onclick="setKbSub('ll')">Lesson Learn 经验库</button>
+            <button class="subtab" id="kbt-dfm" onclick="setKbSub('dfm')">新模 AI 设计预防提示</button>
+          </div>
+
+          <!-- KB Search -->
+          <div id="kb-panel-kb" class="panel">
+            <div class="panel-head">
+              <div class="panel-title">历史故障损坏知识库（维修完成自动沉淀）</div>
+              <div style="display:flex;gap:8px;">
+                <input id="kb-q" class="input" style="width:280px;" placeholder="自然语言搜索，如：PA66 顶针顶白 怎么处理" onkeydown="if(event.key==='Enter')loadKb()">
+                <button class="btn btn-primary" onclick="loadKb()">AI 语义搜索</button>
+              </div>
+            </div>
+            <div class="panel-body" id="kb-cards"></div>
+          </div>
+
+          <!-- Lesson Learn -->
+          <div id="kb-panel-ll" class="panel" style="display:none;">
+            <div class="panel-head">
+              <div class="panel-title">模具 Lesson Learn 经验沉淀（重复故障自动沉淀，反哺维修与设计）</div>
+              <button class="btn btn-amber" onclick="openModal('ai-ll-modal')">AI 一键提炼新经验卡片</button>
+            </div>
+            <div class="panel-body" id="ll-cards"></div>
+          </div>
+
+          <!-- AI Design Prevention -->
+          <div id="kb-panel-dfm" class="panel" style="display:none;">
+            <div class="panel-head"><div class="panel-title">新模设计预防性防错提示（基于厂内故障库 + Lesson Learn + AI）</div></div>
+            <div class="panel-body">
+              <div style="background:#f8fafd;border:1px solid #dde6f0;border-radius:12px;padding:14px;margin-bottom:16px;">
+                <div class="form-row">
+                  <div class="field"><label>新模 / 改模名称</label><input id="dfm-proj" class="input" value="高速连接器8穴新模"></div>
+                  <div class="field"><label>工艺类型</label>
+                    <select id="dfm-proc" class="input">
+                      <option value="INJECTION">注塑</option><option value="STAMPING">冲压</option>
+                      <option value="ASSEMBLY">组立/组装</option><option value="PACKAGING">包装</option><option value="DIECASTING">压铸</option>
+                    </select>
+                  </div>
+                  <div class="field"><label>材质 / 玻纤特点</label><input id="dfm-mat" class="input" value="PA66+30%GF"></div>
+                </div>
+                <div class="field" style="margin-bottom:10px;">
+                  <label>结构要点简述（可选）</label>
+                  <input id="dfm-desc" class="input" style="width:100%;" value="8穴热流道薄壁深筋，高耐磨要求，需防顶白与水路渗漏">
+                </div>
+                <button class="btn btn-primary" onclick="runQuickDfm()">生成 AI 预防性避坑清单</button>
+              </div>
+              <div id="dfm-result-box"></div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Atlas-style "One Mold One Page" Slide-over Dossier Drawer -->
+  <div id="dossier-drawer" class="dossier-drawer">
+    <div class="panel-head" style="background:#0e2642;color:#fff;">
+      <div>
+        <div id="dos-title" style="font-size:16px;font-weight:800;">模具全景详情</div>
+        <div id="dos-sub" style="font-size:12px;color:#9cc0e6;">一模一页 · 位置 / 模次 / 维保 / 备件 / 二维码</div>
+      </div>
+      <button class="btn btn-sm" onclick="closeDossier()">关闭</button>
+    </div>
+    <div id="dos-body" style="flex:1;overflow-y:auto;padding:16px;background:#f8fafd;"></div>
+  </div>
+
+  <!-- Repair Fix Modal (with AI RAG + AI 1-sentence fill + Auto Spare Deduct) -->
+  <div id="fix-modal" class="modal-backdrop" onclick="if(event.target===this)this.classList.remove('open')">
+    <div class="modal-box" style="max-width:860px;">
+      <div class="panel-head">
+        <div class="panel-title" id="fix-modal-title">处理维修单</div>
+        <button class="btn btn-sm" onclick="closeModal('fix-modal')">关闭</button>
+      </div>
+      <div class="panel-body">
+        <div class="grid-2">
+          <div>
+            <div style="font-weight:700;font-size:13px;color:#0e2642;margin-bottom:8px;">AI 历史相似故障参考（上次怎么修 & 换什么件）</div>
+            <div id="fix-ai-rag" style="font-size:12.5px;">检索中...</div>
+          </div>
+          <div>
+            <div style="background:#eef5fe;border:1px solid #c8ddf7;border-radius:9px;padding:10px;margin-bottom:10px;">
+              <label style="font-size:12px;font-weight:700;color:#1d63b8;display:block;margin-bottom:5px;">AI 一句话自动填单（支持口述/简述，客户名自动脱敏）</label>
+              <div style="display:flex;gap:6px;">
+                <input id="fix-ai-text" class="input" style="flex:1;font-size:12.5px;" placeholder="如：顶针拉伤顶白，换了2根耐磨顶针并抛光">
+                <button class="btn btn-sm btn-amber" onclick="aiFillRepair()">AI 填单</button>
+              </div>
+            </div>
+            <div class="field" style="margin-bottom:8px;"><label>* 坏哪了（部位/现象）</label><input id="fix-part" class="input"></div>
+            <div class="field" style="margin-bottom:8px;"><label>* 为什么坏（根本原因）</label><input id="fix-cause" class="input"></div>
+            <div class="field" style="margin-bottom:8px;"><label>* 怎么修好的（处理措施）</label><textarea id="fix-act" rows="2" class="input"></textarea></div>
+            <div style="background:#f8fafd;border:1px solid #e2eaf3;border-radius:8px;padding:8px 10px;margin-bottom:10px;">
+              <label style="font-size:12px;font-weight:700;color:#475569;display:block;margin-bottom:5px;">本次更换的备件（勾选数量，保存自动扣库存）</label>
+              <div style="display:flex;gap:6px;">
+                <select id="fix-spare-sel" class="input" style="flex:1;font-size:12.5px;"></select>
+                <input id="fix-spare-qty" type="number" class="input" value="0" min="0" style="width:72px;">
+              </div>
+            </div>
+            <button class="btn btn-primary" style="width:100%;padding:10px;" onclick="submitQuickFix()">完成维修并沉淀至知识库</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- PM Done Modal -->
+  <div id="pm-modal" class="modal-backdrop" onclick="if(event.target===this)this.classList.remove('open')">
+    <div class="modal-box" style="max-width:520px;">
+      <div class="panel-head">
+        <div class="panel-title" id="pm-modal-title">完成保养并归零模次</div>
+        <button class="btn btn-sm" onclick="closeModal('pm-modal')">关闭</button>
+      </div>
+      <div class="panel-body">
+        <div id="pm-checks-box" style="margin-bottom:14px;"></div>
+        <button class="btn btn-primary" style="width:100%;padding:10px;" onclick="submitQuickPm()">确认保养完成（周期模次自动归零）</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Excel Import Modal -->
+  <div id="excel-modal" class="modal-backdrop" onclick="if(event.target===this)this.classList.remove('open')">
+    <div class="modal-box" style="max-width:560px;">
+      <div class="panel-head">
+        <div class="panel-title">Excel 模次批量导入（自动防重复 & 触发三级提醒）</div>
+        <button class="btn btn-sm" onclick="closeModal('excel-modal')">关闭</button>
+      </div>
+      <div class="panel-body">
+        <div style="margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;">
+          <span style="font-size:13px;color:#475569;">请下载标准模板填写模具号与新增模次后上传</span>
+          <a href="/api/shots/template.xlsx" class="btn btn-sm btn-navy">下载 Excel 模板</a>
+        </div>
+        <div style="display:flex;gap:8px;margin-bottom:12px;">
+          <input type="file" id="xlsx-file" accept=".xlsx" class="input" style="flex:1;">
+          <button class="btn btn-primary" onclick="uploadExcel()">立即导入</button>
+        </div>
+        <div id="xlsx-res" style="font-size:13px;"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Quick Report Repair Modal -->
+  <div id="report-modal" class="modal-backdrop" onclick="if(event.target===this)this.classList.remove('open')">
+    <div class="modal-box" style="max-width:500px;">
+      <div class="panel-head"><div class="panel-title">快速报修</div><button class="btn btn-sm" onclick="closeModal('report-modal')">关闭</button></div>
+      <div class="panel-body">
+        <div class="field" style="margin-bottom:10px;"><label>故障模具编号</label><input id="qr-mold" class="input" value="MLD-INJ-0104"></div>
+        <div class="field" style="margin-bottom:10px;"><label>紧急程度</label><select id="qr-urg" class="input"><option value="EMERGENCY_STOP">急修（置顶）</option><option value="NORMAL">常规维修</option></select></div>
+        <div class="field" style="margin-bottom:14px;"><label>故障现象</label><textarea id="qr-desc" rows="2" class="input" placeholder="简述现场问题"></textarea></div>
+        <button class="btn btn-danger" style="width:100%;" onclick="submitQuickReport()">提交报修单</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Create Mold Modal -->
+  <div id="create-mold-modal" class="modal-backdrop" onclick="if(event.target===this)this.classList.remove('open')">
+    <div class="modal-box" style="max-width:620px;">
+      <div class="panel-head"><div class="panel-title">新增模具 / 工装治具</div><button class="btn btn-sm" onclick="closeModal('create-mold-modal')">关闭</button></div>
+      <div class="panel-body">
+        <div class="form-row">
+          <div class="field"><label>* 模具编号</label><input id="nm-code" class="input" placeholder="如 MLD-INJ-0199"></div>
+          <div class="field"><label>* 模具名称</label><input id="nm-name" class="input" placeholder="如 防水护套4穴模"></div>
+          <div class="field"><label>工艺</label><select id="nm-proc" class="input"><option value="INJECTION">注塑</option><option value="STAMPING">冲压</option><option value="ASSEMBLY">组立</option><option value="PACKAGING">包装</option><option value="DIECASTING">压铸</option></select></div>
+        </div>
+        <div class="form-row">
+          <div class="field"><label>适用产品料号</label><input id="nm-prod" class="input" placeholder="如 PRD-NEW-01"></div>
+          <div class="field"><label>穴数</label><input id="nm-cav" type="number" class="input" value="4"></div>
+          <div class="field"><label>保养周期(模次)</label><input id="nm-cyc" type="number" class="input" value="30000"></div>
+          <div class="field"><label>材质</label><input id="nm-mat" class="input" value="PA66+30%GF"></div>
+        </div>
+        <button class="btn btn-primary" onclick="submitCreateMold()">保存建档</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Create Spare Modal -->
+  <div id="create-spare-modal" class="modal-backdrop" onclick="if(event.target===this)this.classList.remove('open')">
+    <div class="modal-box" style="max-width:520px;">
+      <div class="panel-head"><div class="panel-title">新增备品备件</div><button class="btn btn-sm" onclick="closeModal('create-spare-modal')">关闭</button></div>
+      <div class="panel-body">
+        <div class="form-row">
+          <div class="field"><label>* 备件编码</label><input id="ns-code" class="input" placeholder="如 PRT-SP-009"></div>
+          <div class="field"><label>* 名称</label><input id="ns-name" class="input" placeholder="如 耐高温弹簧"></div>
+        </div>
+        <div class="form-row">
+          <div class="field"><label>规格</label><input id="ns-spec" class="input" placeholder="φ12×45"></div>
+          <div class="field"><label>初始库存</label><input id="ns-qty" type="number" class="input" value="20"></div>
+          <div class="field"><label>安全下限</label><input id="ns-safe" type="number" class="input" value="8"></div>
+        </div>
+        <button class="btn btn-primary" onclick="submitCreateSpare()">保存备件</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- AI One-Click Lesson Learn Modal -->
+  <div id="ai-ll-modal" class="modal-backdrop" onclick="if(event.target===this)this.classList.remove('open')">
+    <div class="modal-box" style="max-width:560px;">
+      <div class="panel-head"><div class="panel-title">AI 一键提炼 Lesson Learn 经验卡片</div><button class="btn btn-sm" onclick="closeModal('ai-ll-modal')">关闭</button></div>
+      <div class="panel-body">
+        <div class="form-row">
+          <div class="field"><label>工艺类型</label><select id="ll-proc" class="input"><option value="INJECTION">注塑</option><option value="STAMPING">冲压</option><option value="ASSEMBLY">组立</option><option value="PACKAGING">包装</option></select></div>
+          <div class="field"><label>适用材质</label><input id="ll-mat" class="input" value="PA66+30%GF"></div>
+        </div>
+        <div class="field" style="margin-bottom:12px;">
+          <label>描述反复出现的问题与有效处理经验（客户名自动脱敏）</label>
+          <textarea id="ll-raw" rows="3" class="input" placeholder="例如：高玻纤PA66模具打到2.5万次左右浇口套频繁磨损产生拉丝，后续改用硬质合金浇口套彻底解决"></textarea>
+        </div>
+        <button class="btn btn-amber" style="width:100%;" onclick="submitAiLl()">AI 自动提炼并保存生效</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Floating AI Assistant Button + Drawer -->
+  <button class="ai-fab" onclick="toggleCopilot()">AI 模具助手</button>
+  <div id="copilot-drawer" class="drawer">
+    <div class="panel-head" style="background:#0e2642;color:#fff;">
+      <div>
+        <div style="font-weight:800;font-size:15px;">AI 模具智能助手</div>
+        <div style="font-size:11px;color:#9cc0e6;">随手查模次预警 · 查备件缺口 · 查历史修法</div>
+      </div>
+      <button class="btn btn-sm" onclick="toggleCopilot()">关闭</button>
+    </div>
+    <div id="copilot-messages" style="flex:1;overflow-y:auto;padding:14px;background:#f8fafd;font-size:13px;">
+      <div style="background:#fff;border:1px solid #e2eaf3;border-radius:10px;padding:11px;margin-bottom:10px;">
+        你可以直接点下面问题或打字提问：
+        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">
+          <button class="btn btn-sm" onclick="askPreset('哪些模具快到2.8万次预警？')">查 2.8 万次预警</button>
+          <button class="btn btn-sm" onclick="askPreset('目前缺哪些备件？')">查备件缺口</button>
+          <button class="btn btn-sm" onclick="askPreset('PA66 顶针顶白怎么修？')">查历史修法</button>
+          <button class="btn btn-sm" onclick="askPreset('查一下 MLD-INJ-0101 在哪')">查模具位置</button>
+        </div>
+      </div>
+    </div>
+    <div style="padding:12px;border-top:1px solid #e2eaf3;display:flex;gap:8px;">
+      <input id="copilot-input" class="input" style="flex:1;" placeholder="输入你的问题..." onkeydown="if(event.key==='Enter')sendCopilot()">
+      <button class="btn btn-primary" onclick="sendCopilot()">问 AI</button>
+    </div>
+  </div>
+
+  <script src="/static/js/app.js"></script>
+  <script>
+    let moldViewMode = "list", allLocations = [], allSpares = [], currentFixRepair = null, currentPmOrder = null;
+
+    function openModal(id) { document.getElementById(id).classList.add("open"); }
+    function closeModal(id) { document.getElementById(id).classList.remove("open"); }
+    function closeDossier() { document.getElementById("dossier-drawer").classList.remove("open"); }
+
+    const TITLES = { dashboard: "首页看板", molds: "模具台账与找模", ops: "维修、保养与备件", kb: "知识库与 AI 设计防错" };
+    function openTab(tab) {
+      document.querySelectorAll(".nav-item").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
+      document.querySelectorAll(".section-view").forEach(s => s.classList.toggle("active", s.id === `tab-${tab}`));
+      document.getElementById("page-heading").textContent = TITLES[tab] || "";
+      if (tab === "dashboard") loadDashboard();
+      if (tab === "molds") refreshMoldsView();
+      if (tab === "ops") { loadRepairs(); loadPms(); loadSpares(); }
+      if (tab === "kb") { loadKb(); loadLessons(); }
+    }
+
+    function setOpsSub(sub) {
+      ["repairs", "pms", "spares"].forEach(k => {
+        document.getElementById(`st-${k}`).classList.toggle("active", k === sub);
+        document.getElementById(`ops-${k}`).style.display = k === sub ? "block" : "none";
+      });
+    }
+
+    function setKbSub(sub) {
+      ["kb", "ll", "dfm"].forEach(k => {
+        document.getElementById(`kbt-${k}`).classList.toggle("active", k === sub);
+        document.getElementById(`kb-panel-${k}`).style.display = k === sub ? "block" : "none";
+      });
+    }
+
+    async function switchOrg() {
+      const org_id = document.getElementById("org-switcher").value;
+      await MoldUI.api("/api/auth/switch-org", { method: "POST", body: { org_id } });
+      window.location.reload();
+    }
+    async function logout() { await MoldUI.api("/api/auth/logout", { method: "POST" }); window.location.href = "/login"; }
+
+    // -------- TAB 1: Dashboard --------
+    async function loadDashboard() {
+      const d = await MoldUI.api("/api/dashboard/summary");
+      const k = d.kpis;
+      document.getElementById("dash-kpis").innerHTML = `
+        <div class="kpi-card navy"><div class="kpi-label">在管模具总数</div><div class="kpi-val">${k.total}</div><div class="kpi-sub">在库待用 ${k.in_storage} 套</div></div>
+        <div class="kpi-card green"><div class="kpi-label">生产使用中</div><div class="kpi-val">${k.in_production}</div><div class="kpi-sub">综合完好率 ${k.availability_pct}%</div></div>
+        <div class="kpi-card red"><div class="kpi-label">待修 / 保养中</div><div class="kpi-val">${k.in_repair_pm}</div><div class="kpi-sub">急修工单自动置顶</div></div>
+        <div class="kpi-card amber"><div class="kpi-label">模次 / 周期预警</div><div class="kpi-val">${k.alert_count}</div><div class="kpi-sub">生效经验卡片 ${k.ll_approved_count} 条</div></div>
+      `;
+
+      document.getElementById("dash-alert-tbody").innerHTML = d.alert_queue.map(a => {
+        const prog = a.cycle_shots > 0 ? `${a.current_cycle_shots.toLocaleString()} / ${a.cycle_shots.toLocaleString()}` : `${a.cycle_days} 天周期`;
+        return `<tr class="clickable-row" onclick="openDossier('${MoldUI.esc(a.mold_code)}')">
+          <td>${MoldUI.alertBadge(a.alert_level)}</td>
+          <td><b>${MoldUI.esc(a.mold_code)}</b><div style="font-size:12px;color:#64748b;">${MoldUI.esc(a.name)}</div></td>
+          <td style="min-width:130px;"><div style="font-weight:700;font-size:12.5px;">${prog}</div><div class="progress-bar"><div class="progress-fill ${a.alert_level}" style="width:${Math.min(100,a.progress_pct)}%"></div></div></td>
+          <td><b>${MoldUI.esc(a.location)}</b></td>
+          <td onclick="event.stopPropagation()">
+            <button class="btn btn-sm btn-primary" onclick="quickCreatePm('${MoldUI.esc(a.mold_code)}')">建保养</button>
+            ${a.overdue_locked && !a.active_waiver ? `<button class="btn btn-sm btn-amber" onclick="quickWaiver('${MoldUI.esc(a.mold_code)}')">临时放行</button>` : ""}
+          </td>
+        </tr>`;
+      }).join("") || `<tr><td colspan="5" style="text-align:center;color:#059669;padding:24px;">全部模具均在安全区间</td></tr>`;
+
+      const reps = d.active_tasks.filter(t => t.kind === "REPAIR");
+      document.getElementById("dash-repairs-box").innerHTML = reps.map(r => `
+        <div style="padding:10px 12px;border-radius:9px;background:#fef2f2;border-left:4px solid #dc2626;margin-bottom:8px;">
+          <div style="display:flex;justify-content:space-between;"><b>${MoldUI.esc(r.mold_code)}（${MoldUI.esc(r.order_no)}）</b><span style="color:#dc2626;font-weight:700;">已等 ${r.elapsed_min} 分钟</span></div>
+          <div style="font-size:12.5px;color:#475569;margin-top:3px;">${MoldUI.esc(r.detail)}</div>
+        </div>
+      `).join("") || `<div style="color:#059669;">当前无待修模具</div>`;
+
+      const shorts = d.shortages.filter(s => s.net_shortage > 0);
+      document.getElementById("dash-shortages-box").innerHTML = shorts.map(s => `
+        <div style="padding:9px 12px;border-radius:9px;background:#fffbeb;border-left:4px solid #d67b0c;margin-bottom:8px;font-size:13px;">
+          <b>${MoldUI.esc(s.name)}</b>（${MoldUI.esc(s.part_code)}）当前库存 <b style="color:#dc2626;">${s.stock_qty}</b> / 安全下限 ${s.safety_stock}
+          <div style="font-size:12px;color:#64748b;">关联模具：${MoldUI.esc(s.impacted_molds.join("、") || "通用易损件")}</div>
+        </div>
+      `).join("") || `<div style="color:#059669;">所有备品备件库存充足</div>`;
+    }
+
+    async function quickCreatePm(code) {
+      const res = await MoldUI.api(`/api/slim/mold/${encodeURIComponent(code)}/create-pm`, { method: "POST" });
+      MoldUI.toast(`已生成保养单 ${res.order_no}，可在「维修、保养与备件」中点检完成`);
+      openTab("ops"); setOpsSub("pms");
+    }
+
+    async function quickWaiver(code) {
+      const reason = prompt(`输入模具 ${code} 临时放行理由（将自动记入审计记录）：`, "急单生产，完工后立即安排保养");
+      if (!reason) return;
+      try {
+        const res = await MoldUI.api("/api/ops/waiver", { method: "POST", body: { mold_code: code, reason, grace_shots: 1000, hours: 24 } });
+        MoldUI.toast(res.message, "warn");
+        loadDashboard();
+      } catch (err) { MoldUI.toast(err.message, "err"); }
+    }
+
+    // -------- TAB 2: Molds + Visual Map + One-Page Dossier --------
+    function setMoldViewMode(mode) {
+      moldViewMode = mode;
+      document.getElementById("vm-list").className = mode === "list" ? "btn btn-sm btn-primary" : "btn btn-sm";
+      document.getElementById("vm-map").className = mode === "map" ? "btn btn-sm btn-primary" : "btn btn-sm";
+      document.getElementById("molds-list-view").style.display = mode === "list" ? "block" : "none";
+      document.getElementById("molds-map-view").style.display = mode === "map" ? "block" : "none";
+      refreshMoldsView();
+    }
+
+    async function refreshMoldsView() {
+      const q = document.getElementById("mold-q").value;
+      const proc = document.getElementById("mold-proc").value;
+      if (moldViewMode === "list") {
+        const list = await MoldUI.api(`/api/molds?q=${encodeURIComponent(q)}&process_type=${encodeURIComponent(proc)}`);
+        document.getElementById("molds-tbody").innerHTML = list.map(m => {
+          const r = m.rules[0];
+          const progTxt = r ? (r.cycle_shots > 0 ? `${r.current_cycle_shots.toLocaleString()} / ${r.cycle_shots.toLocaleString()}` : `${r.cycle_days} 天周期`) : "-";
+          return `<tr class="clickable-row" onclick="openDossier('${MoldUI.esc(m.mold_code)}')">
+            <td><span class="dot ${m.highest_alert}"></span><b>${MoldUI.esc(m.lifecycle_label)}</b></td>
+            <td><b>${MoldUI.esc(m.mold_code)}</b><div style="font-size:12px;color:#64748b;">${MoldUI.esc(m.name)}</div></td>
+            <td><span class="badge b-blue">${MoldUI.procLabel(m.process_type)}</span></td>
+            <td><b style="color:#1d63b8;">${MoldUI.esc(m.current_location_code)}</b><div style="font-size:11.5px;color:#64748b;">${MoldUI.esc(m.current_location_name)}</div></td>
+            <td style="min-width:145px;">
+              <div style="font-size:12.5px;font-weight:700;">${progTxt}</div>
+              ${r ? `<div class="progress-bar"><div class="progress-fill ${r.alert_level}" style="width:${Math.min(100, r.cycle_shots > 0 ? r.progress_pct : (r.alert_level==='NORMAL'?30:90))}%"></div></div>` : ""}
+            </td>
+            <td onclick="event.stopPropagation()">
+              <button class="btn btn-sm" onclick="promptMove('${MoldUI.esc(m.mold_code)}', '${MoldUI.esc(m.current_location_code)}')">改位置</button>
+              <button class="btn btn-sm btn-primary" onclick="promptAddShot('${MoldUI.esc(m.mold_code)}')">+ 录模次</button>
+            </td>
+          </tr>`;
+        }).join("");
+      } else {
+        const res = await MoldUI.api(`/api/locations/map?q=${encodeURIComponent(q)}`);
+        document.getElementById("molds-map-view").innerHTML = Object.entries(res.zones).map(([zone, slots]) => `
+          <div class="zone-block">
+            <div class="zone-title"><span class="badge b-navy">${MoldUI.esc(zone)}</span></div>
+            <div class="slot-grid">
+              ${slots.map(s => `
+                <div class="slot-card ${s.highlighted ? 'highlighted' : ''}">
+                  <div class="slot-head"><span>${MoldUI.esc(s.location_code)}</span><span class="badge b-blue">${s.occupied_count}/${s.max_slot_count}</span></div>
+                  <div style="font-size:11.5px;color:#64748b;">${MoldUI.esc(s.name)}</div>
+                  ${s.molds.map(m => `<div class="slot-mold ${m.highest_alert}" style="cursor:pointer;" onclick="openDossier('${MoldUI.esc(m.mold_code)}')"><b>${MoldUI.esc(m.mold_code)}</b> · ${MoldUI.procLabel(m.process_type)}<br><span style="color:#475569;">${MoldUI.esc(m.lifecycle_label)}</span></div>`).join("") || '<div style="margin-top:6px;font-size:11.5px;color:#94a3b8;">空位</div>'}
+                </div>`).join("")}
+            </div>
+          </div>`).join("");
+      }
+    }
+
+    async function openDossier(code) {
+      document.getElementById("dossier-drawer").classList.add("open");
+      document.getElementById("dos-body").innerHTML = "加载中...";
+      const d = await MoldUI.api(`/api/slim/mold/${encodeURIComponent(code)}/dossier`);
+      document.getElementById("dos-title").textContent = `${d.mold_code} · ${d.name}`;
+      document.getElementById("dos-sub").textContent = `${MoldUI.procLabel(d.process_type)} · 当前在 ${d.current_location_code} · ${d.lifecycle_label}`;
+      const r = d.main_rule;
+      const locOpts = allLocations.map(l => `<option value="${l.location_code}" ${l.location_code===d.current_location_code?'selected':''}>${l.location_code} (${l.name})</option>`).join("");
+
+      document.getElementById("dos-body").innerHTML = `
+        <div class="panel" style="margin-bottom:12px;">
+          <div class="panel-body" style="display:flex;gap:14px;align-items:center;">
+            <div style="width:92px;flex-shrink:0;">${d.qr_svg}</div>
+            <div style="flex:1;font-size:13px;line-height:1.7;">
+              <div>状态：<b>${MoldUI.esc(d.lifecycle_label)}</b> ${d.overdue_locked ? '<span class="badge b-red">超次红线</span>' : ''}</div>
+              <div>累计总模次：<b>${d.total_shots.toLocaleString()}</b> / 设计寿命 ${d.design_life_shots.toLocaleString()}</div>
+              <div>材质/参数：<b>${MoldUI.esc(d.process_attrs.material || "-")}</b> ｜ 重量 ${d.weight_kg}kg</div>
+              ${r ? `<div style="margin-top:4px;"><b>${MoldUI.esc(r.rule_name)}：</b>${r.cycle_shots > 0 ? `${r.current_cycle_shots.toLocaleString()} / ${r.cycle_shots.toLocaleString()}` : `${r.cycle_days}天周期`} <div class="progress-bar"><div class="progress-fill ${r.alert_level}" style="width:${Math.min(100,r.progress_pct)}%"></div></div></div>` : ""}
+            </div>
+          </div>
+        </div>
+
+        <div class="panel" style="margin-bottom:12px;">
+          <div class="panel-head"><div class="panel-title">快捷改位置 & 录模次</div></div>
+          <div class="panel-body">
+            <div style="display:flex;gap:6px;margin-bottom:10px;">
+              <select id="dos-loc-sel" class="input" style="flex:1;">${locOpts}</select>
+              <button class="btn btn-primary btn-sm" onclick="dosQuickMove('${MoldUI.esc(d.mold_code)}')">更新位置</button>
+            </div>
+            <div style="display:flex;gap:6px;">
+              <input id="dos-shot-val" type="number" class="input" placeholder="输入新增模次，如 1200" style="flex:1;">
+              <button class="btn btn-amber btn-sm" onclick="dosQuickShot('${MoldUI.esc(d.mold_code)}')">+ 录入模次</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel" style="margin-bottom:12px;">
+          <div class="panel-head"><div class="panel-title">常用易损备件</div></div>
+          <div class="panel-body" style="font-size:12.5px;">
+            ${d.spares.map(s => `<div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid #eff3f8;">
+              <span><b>${MoldUI.esc(s.name)}</b>（${MoldUI.esc(s.spec)}）每次需 ${s.qty_per_service}</span>
+              <span class="badge ${s.low ? 'b-red' : 'b-green'}">库存 ${s.stock_qty}</span>
+            </div>`).join("") || '<span style="color:#64748b;">暂未绑定专属易损件</span>'}
+          </div>
+        </div>
+
+        <div class="panel" style="margin-bottom:12px;">
+          <div class="panel-head"><div class="panel-title">历史维修与保养记录</div></div>
+          <div class="panel-body" style="font-size:12.5px;">
+            ${d.recent_repairs.map(rp => `<div style="padding:7px 0;border-bottom:1px solid #eff3f8;">
+              <div><b>[${rp.status}] ${MoldUI.esc(rp.fault_part || rp.symptom)}</b> <span style="color:#64748b;float:right;">${rp.date}</span></div>
+              ${rp.action ? `<div style="color:#475569;margin-top:2px;">解法：${MoldUI.esc(rp.action)}</div>` : ""}
+            </div>`).join("") || '<span style="color:#64748b;">暂无维修记录</span>'}
+          </div>
+        </div>
+
+        <div class="panel" style="margin-bottom:0;" oncontextmenu="return false;">
+          <div class="panel-head"><div class="panel-title">受控图纸预览（动态水印防外泄）</div></div>
+          <div class="panel-body"><img src="/api/molds/${encodeURIComponent(d.mold_code)}/blueprint?t=${Date.now()}" style="width:100%;border-radius:8px;pointer-events:none;"></div>
+        </div>
+      `;
+    }
+
+    async function dosQuickMove(code) {
+      const target = document.getElementById("dos-loc-sel").value;
+      const res = await MoldUI.api("/api/slim/quick-move", { method: "POST", body: { mold_code: code, target_location_code: target } });
+      MoldUI.toast(res.message); openDossier(code); refreshMoldsView();
+    }
+    async function dosQuickShot(code) {
+      const v = Number(document.getElementById("dos-shot-val").value || 0);
+      if (v <= 0) return;
+      try {
+        const res = await MoldUI.api("/api/shots/record", { method: "POST", body: { mold_code: code, shift_code: "DAY", source_type: "PC", input_mode: "DELTA_SHIFT", raw_value: v, conflict_policy: "OVERWRITE" } });
+        MoldUI.toast(`模次已登记 +${res.delta_shots}`); openDossier(code); refreshMoldsView();
+      } catch (err) { MoldUI.toast(err.message, "err"); }
+    }
+
+    async function promptMove(code, curLoc) {
+      const target = prompt(`修改模具 ${code} 位置（当前：${curLoc}），请输入目标货架码或机台码：`, curLoc);
+      if (!target || target === curLoc) return;
+      const res = await MoldUI.api("/api/slim/quick-move", { method: "POST", body: { mold_code: code, target_location_code: target } });
+      MoldUI.toast(res.message); refreshMoldsView();
+    }
+
+    async function promptAddShot(code) {
+      const val = prompt(`为模具 ${code} 录入本班新增模次：`, "1200");
+      if (!val || Number(val) <= 0) return;
+      try {
+        const res = await MoldUI.api("/api/shots/record", { method: "POST", body: { mold_code: code, shift_code: "DAY", source_type: "PC", input_mode: "DELTA_SHIFT", raw_value: Number(val), conflict_policy: "OVERWRITE" } });
+        MoldUI.toast(`录入成功 +${res.delta_shots}，当前总模次 ${res.total_shots.toLocaleString()}`);
+        refreshMoldsView();
+      } catch (err) { MoldUI.toast(err.message, "err"); }
+    }
+
+    async function uploadExcel() {
+      const f = document.getElementById("xlsx-file").files[0];
+      if (!f) { MoldUI.toast("请先选择 Excel 文件", "warn"); return; }
+      const fd = new FormData(); fd.append("file", f); fd.append("conflict_policy", "OVERWRITE");
+      const res = await MoldUI.api("/api/shots/import-xlsx", { method: "POST", body: fd });
+      document.getElementById("xlsx-res").innerHTML = `导入完成：成功 <b style="color:#059669;">${res.imported_count}</b> 条，报错 <b style="color:#dc2626;">${res.error_count}</b> 条`;
+      refreshMoldsView();
+    }
+
+    async function submitCreateMold() {
+      try {
+        await MoldUI.api("/api/molds", {
+          method: "POST",
+          body: {
+            mold_code: document.getElementById("nm-code").value,
+            name: document.getElementById("nm-name").value,
+            process_type: document.getElementById("nm-proc").value,
+            product_code: document.getElementById("nm-prod").value,
+            design_cavities: Number(document.getElementById("nm-cav").value || 4),
+            active_cavities: Number(document.getElementById("nm-cav").value || 4),
+            cycle_shots: Number(document.getElementById("nm-cyc").value || 30000),
+            material: document.getElementById("nm-mat").value
+          }
+        });
+        closeModal("create-mold-modal"); MoldUI.toast("新模具建档成功"); refreshMoldsView();
+      } catch (err) { MoldUI.toast(err.message, "err"); }
+    }
+
+    // -------- TAB 3: Repairs, PM, Spares --------
+    async function loadRepairs() {
+      const list = await MoldUI.api("/api/repairs");
+      const stateLabel = s => (s === "CLOSED" || s === "COMPLETED_ASYNC_REVIEW") ? '<span class="badge b-green">已完成</span>' : (s === "IN_PROGRESS" ? '<span class="badge b-orange">维修中</span>' : '<span class="badge b-red">待处理</span>');
+      document.getElementById("ops-repairs-tbody").innerHTML = list.map(r => `
+        <tr>
+          <td><b>${MoldUI.esc(r.order_no)}</b> ${r.urgency==='EMERGENCY_STOP'?'<span class="badge b-red">急修</span>':''}</td>
+          <td><b>${MoldUI.esc(r.mold_code)}</b><div style="font-size:12px;color:#64748b;">${MoldUI.esc(r.mold_name)}</div></td>
+          <td>${stateLabel(r.status)}</td>
+          <td style="font-size:12.5px;">${r.fault_part ? `<b>${MoldUI.esc(r.fault_part)}</b>：${MoldUI.esc(r.corrective_action)}` : MoldUI.esc(r.symptom_desc)}</td>
+          <td style="font-size:12px;color:#64748b;">${r.created_at}</td>
+          <td>${(r.status==='OPEN'||r.status==='IN_PROGRESS') ? `<button class="btn btn-sm btn-primary" onclick='openFixModal(${JSON.stringify(r)})'>去处理 / 结单</button>` : '-'}</td>
+        </tr>`).join("");
+    }
+
+    async function openFixModal(rep) {
+      currentFixRepair = rep;
+      document.getElementById("fix-modal-title").textContent = `处理维修单 ${rep.order_no} · ${rep.mold_code}（${rep.mold_name}）`;
+      document.getElementById("fix-ai-text").value = rep.symptom_desc || "";
+      document.getElementById("fix-part").value = "";
+      document.getElementById("fix-cause").value = "";
+      document.getElementById("fix-act").value = "";
+      document.getElementById("fix-spare-qty").value = 0;
+      document.getElementById("fix-spare-sel").innerHTML = `<option value="">未换备件</option>` + allSpares.map(s => `<option value="${s.part_code}">${s.name} (${s.spec}) [库存:${s.stock_qty}]</option>`).join("");
+      openModal("fix-modal");
+
+      const rag = await MoldUI.api("/api/ai/diagnose", {
+        method: "POST",
+        body: { process_type: rep.process_type || "INJECTION", material: rep.material || "", symptom_text: rep.symptom_desc || "", mold_code: rep.mold_code }
+      });
+      const cards = [];
+      for (const ll of rag.matched_lessons) {
+        cards.push(`<div style="padding:9px 11px;border-radius:8px;background:#fef2f2;border:1px solid #fca5a5;margin-bottom:8px;">
+          <b style="color:#b91c1c;">★ 经验卡片 [${MoldUI.esc(ll.ll_code)}]</b><br>${MoldUI.esc(ll.maintenance_guidance)}
+        </div>`);
+      }
+      for (const c of rag.similar_cases) {
+        cards.push(`<div style="padding:9px 11px;border-radius:8px;background:#fffbeb;border:1px solid #f4d39e;margin-bottom:8px;">
+          <b>相似案例（${c.similarity}%）· ${MoldUI.esc(c.fault_part)}</b><br>上次解法：${MoldUI.esc(c.corrective_action)}
+          <div style="color:#c26d0a;font-size:11.5px;margin-top:2px;">常换备件：${MoldUI.esc((c.recommended_spares||[]).join("、")||"无")}</div>
+        </div>`);
+      }
+      document.getElementById("fix-ai-rag").innerHTML = cards.join("") || '<span style="color:#64748b;">暂无历史相似故障</span>';
+    }
+
+    async function aiFillRepair() {
+      const txt = document.getElementById("fix-ai-text").value.trim();
+      if (!txt) return;
+      const res = await MoldUI.api("/api/ai/extract-4tuple", { method: "POST", body: { raw_text: txt, process_type: currentFixRepair?.process_type || "INJECTION" } });
+      document.getElementById("fix-part").value = `${res.fault_part} / ${res.fault_mode}`;
+      document.getElementById("fix-cause").value = res.root_cause;
+      document.getElementById("fix-act").value = res.corrective_action;
+      MoldUI.toast("AI 已自动填好三项记录，核对即可结单");
+    }
+
+    async function submitQuickFix() {
+      const spCode = document.getElementById("fix-spare-sel").value;
+      const spQty = Number(document.getElementById("fix-spare-qty").value || 0);
+      try {
+        const res = await MoldUI.api(`/api/slim/repair/${currentFixRepair.id}/finish`, {
+          method: "POST",
+          body: {
+            fault_part: document.getElementById("fix-part").value,
+            root_cause: document.getElementById("fix-cause").value,
+            corrective_action: document.getElementById("fix-act").value,
+            used_spares: (spCode && spQty > 0) ? [{ part_code: spCode, qty: spQty }] : []
+          }
+        });
+        closeModal("fix-modal"); MoldUI.toast(res.message); loadRepairs(); loadSpares();
+      } catch (err) { MoldUI.toast(err.message, "err"); }
+    }
+
+    async function submitQuickReport() {
+      try {
+        const res = await MoldUI.api("/api/repairs", {
+          method: "POST",
+          body: { mold_code: document.getElementById("qr-mold").value.trim(), urgency: document.getElementById("qr-urg").value, symptom_desc: document.getElementById("qr-desc").value.trim() }
+        });
+        closeModal("report-modal"); MoldUI.toast(`报修单 ${res.order_no} 已创建`); loadRepairs();
+      } catch (err) { MoldUI.toast(err.message, "err"); }
+    }
+
+    async function loadPms() {
+      const list = await MoldUI.api("/api/pm-orders");
+      document.getElementById("ops-pms-tbody").innerHTML = list.map(p => `
+        <tr>
+          <td><b>${MoldUI.esc(p.order_no)}</b></td>
+          <td><b>${MoldUI.esc(p.mold_code)}</b> · ${MoldUI.esc(p.mold_name)}</td>
+          <td>${MoldUI.esc(p.rule_name)}</td>
+          <td><span class="badge ${p.status==='CLOSED'?'b-green':'b-orange'}">${p.status==='CLOSED'?'已完成':'待保养'}</span></td>
+          <td>${p.status!=='CLOSED' ? `<button class="btn btn-sm btn-primary" onclick='openPmModal(${JSON.stringify(p)})'>完成保养归零</button>` : '-'}</td>
+        </tr>`).join("");
+    }
+
+    function openPmModal(pm) {
+      currentPmOrder = pm;
+      document.getElementById("pm-modal-title").textContent = `保养点检 · ${pm.mold_code}（${pm.rule_name}）`;
+      const items = (pm.checklist_template && pm.checklist_template.length) ? pm.checklist_template : [
+        { item: "型腔分型面清洗去油污" }, { item: "顶针滑块润滑与顺畅度检查" }, { item: "水路通畅性及O型圈检漏" }
+      ];
+      document.getElementById("pm-checks-box").innerHTML = items.map((it, i) => `
+        <label style="display:flex;align-items:center;gap:8px;padding:9px 11px;border:1px solid #e2eaf3;border-radius:8px;margin-bottom:7px;background:#f8fafd;font-size:13.5px;">
+          <input type="checkbox" class="slim-pm-chk" data-item="${MoldUI.esc(it.item)}" checked> ${i + 1}. ${MoldUI.esc(it.item)}
+        </label>`).join("");
+      openModal("pm-modal");
+    }
+
+    async function submitQuickPm() {
+      const checks = Array.from(document.querySelectorAll(".slim-pm-chk")).map(el => ({ item: el.dataset.item, checked: el.checked }));
+      try {
+        const res = await MoldUI.api(`/api/slim/pm/${currentPmOrder.id}/done`, { method: "POST", body: { checklist_items: checks } });
+        closeModal("pm-modal"); MoldUI.toast(res.message); loadPms();
+      } catch (err) { MoldUI.toast(err.message, "err"); }
+    }
+
+    async function loadSpares() {
+      allSpares = await MoldUI.api("/api/spares");
+      document.getElementById("ops-spares-tbody").innerHTML = allSpares.map(s => {
+        const low = s.stock_qty <= s.safety_stock;
+        return `<tr>
+          <td><b>${MoldUI.esc(s.part_code)}</b></td>
+          <td><b>${MoldUI.esc(s.name)}</b><div style="font-size:12px;color:#64748b;">${MoldUI.esc(s.spec)}</div></td>
+          <td>${MoldUI.esc(s.location_code)}</td>
+          <td style="font-size:15px;font-weight:800;color:${low?'#dc2626':'#0b2038'};">${s.stock_qty}</td>
+          <td>${s.safety_stock}</td>
+          <td>${low ? '<span class="badge b-red">低于安全库存</span>' : '<span class="badge b-green">充足</span>'}</td>
+          <td>
+            <button class="btn btn-sm btn-primary" onclick="adjustSpare('${MoldUI.esc(s.part_code)}', 5)">+5 入库</button>
+            <button class="btn btn-sm" onclick="adjustSpare('${MoldUI.esc(s.part_code)}', -1)">-1 领用</button>
+          </td>
+        </tr>`;
+      }).join("");
+    }
+
+    async function adjustSpare(code, delta) {
+      try {
+        const res = await MoldUI.api("/api/slim/spare/adjust", { method: "POST", body: { part_code: code, delta_qty: delta } });
+        MoldUI.toast(`${code} 当前库存：${res.stock_qty}`, res.low_stock ? "warn" : "ok");
+        loadSpares();
+      } catch (err) { MoldUI.toast(err.message, "err"); }
+    }
+
+    async function submitCreateSpare() {
+      try {
+        await MoldUI.api("/api/spares", {
+          method: "POST",
+          body: { part_code: document.getElementById("ns-code").value, name: document.getElementById("ns-name").value, spec: document.getElementById("ns-spec").value, stock_qty: Number(document.getElementById("ns-qty").value||10), safety_stock: Number(document.getElementById("ns-safe").value||5) }
+        });
+        closeModal("create-spare-modal"); MoldUI.toast("备件已新增"); loadSpares();
+      } catch (err) { MoldUI.toast(err.message, "err"); }
+    }
+
+    // -------- TAB 4: KB, Lesson Learn, AI DFM --------
+    async function loadKb() {
+      const q = document.getElementById("kb-q").value;
+      const list = await MoldUI.api(`/api/kb?q=${encodeURIComponent(q)}`);
+      document.getElementById("kb-cards").innerHTML = list.map(k => `
+        <div style="border:1px solid #e2eaf3;border-radius:10px;padding:12px 14px;margin-bottom:10px;background:#f9fbff;">
+          <div style="display:flex;justify-content:space-between;margin-bottom:4px;">
+            <b>[${MoldUI.procLabel(k.process_type)}] ${MoldUI.esc(k.fault_part)} · ${MoldUI.esc(k.fault_mode)}</b>
+            <span class="badge b-blue">相关度 ${k.match_score}%</span>
+          </div>
+          <div style="font-size:13px;color:#475569;">原因：${MoldUI.esc(k.root_cause)}</div>
+          <div style="font-size:13px;margin-top:3px;"><b>处理对策：</b>${MoldUI.esc(k.corrective_action)}</div>
+          ${k.recommended_spares && k.recommended_spares.length ? `<div style="font-size:12px;color:#c26d0a;margin-top:3px;">常换备件：${MoldUI.esc(k.recommended_spares.join("、"))}</div>` : ""}
+        </div>`).join("") || "暂无匹配知识";
+    }
+
+    async function loadLessons() {
+      const list = await MoldUI.api("/api/lessons");
+      document.getElementById("ll-cards").innerHTML = list.map(l => `
+        <div style="border:1px solid #e2eaf3;border-left:4px solid #059669;border-radius:10px;padding:13px 15px;margin-bottom:10px;background:#fff;">
+          <div style="display:flex;justify-content:space-between;margin-bottom:5px;">
+            <b style="font-size:14.5px;">${MoldUI.esc(l.ll_code)} · 累计触发 ${l.occurrence_count} 次</b>
+            <span class="badge b-green">${l.approval_status === 'APPROVED' ? '已生效 · 跨厂共享' : '待完善'}</span>
+          </div>
+          <div style="font-size:13px;">${MoldUI.esc(l.sanitized_problem_pattern)}</div>
+          <div style="font-size:13px;color:#1d63b8;margin-top:5px;"><b>新模设计预防建议：</b>${MoldUI.esc(l.design_prevention_rule)}</div>
+        </div>`).join("");
+    }
+
+    async function submitAiLl() {
+      const raw = document.getElementById("ll-raw").value.trim();
+      if (!raw) return;
+      const res = await MoldUI.api("/api/slim/ll/ai-create", {
+        method: "POST",
+        body: { process_type: document.getElementById("ll-proc").value, material: document.getElementById("ll-mat").value, raw_summary: raw }
+      });
+      closeModal("ai-ll-modal"); MoldUI.toast(res.message); loadLessons();
+    }
+
+    async function runQuickDfm() {
+      const res = await MoldUI.api("/api/slim/dfm/quick-check", {
+        method: "POST",
+        body: {
+          project_name: document.getElementById("dfm-proj").value,
+          process_type: document.getElementById("dfm-proc").value,
+          material_spec: document.getElementById("dfm-mat").value,
+          design_summary: document.getElementById("dfm-desc").value
+        }
+      });
+      document.getElementById("dfm-result-box").innerHTML = `
+        <div style="font-weight:700;margin-bottom:10px;">已生成预防性检查清单 ${res.review_no}（共 ${res.items.length} 条，请设计师逐项确认）</div>
+        ${res.items.map(it => `
+          <label style="display:block;padding:11px 13px;border-radius:9px;margin-bottom:8px;border:1px solid ${it.source_layer==='PLANT_VERIFIED'?'#fecaca':'#c8ddf7'};background:${it.source_layer==='PLANT_VERIFIED'?'#fffafa':'#f5f9ff'};cursor:pointer;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+              <span><input type="checkbox" style="margin-right:8px;"><b>${MoldUI.esc(it.prompt_title)}</b></span>
+              <span class="badge ${it.source_layer==='PLANT_VERIFIED'?'b-red':'b-blue'}">${it.source_layer==='PLANT_VERIFIED'?'厂内历史实证':'AI 行业参考'}</span>
+            </div>
+            <div style="font-size:12.5px;color:#475569;padding-left:22px;">设计建议：${MoldUI.esc(it.prevention_advice)}</div>
+          </label>`).join("")}`;
+      MoldUI.toast("AI 已生成新模预防性避坑清单");
+    }
+
+    // -------- Floating AI Assistant --------
+    function toggleCopilot() { document.getElementById("copilot-drawer").classList.toggle("open"); }
+    function askPreset(q) { document.getElementById("copilot-input").value = q; sendCopilot(); }
+    async function sendCopilot() {
+      const inp = document.getElementById("copilot-input");
+      const q = inp.value.trim(); if (!q) return; inp.value = "";
+      const box = document.getElementById("copilot-messages");
+      box.innerHTML += `<div style="text-align:right;margin-bottom:8px;"><span style="display:inline-block;background:#1d63b8;color:#fff;padding:8px 12px;border-radius:10px;">${MoldUI.esc(q)}</span></div>`;
+      const res = await MoldUI.api("/api/ai/copilot", { method: "POST", body: { question: q } });
+      box.innerHTML += `<div style="background:#fff;border:1px solid #d5e2f0;border-radius:10px;padding:10px 12px;margin-bottom:10px;white-space:pre-wrap;line-height:1.6;">${MoldUI.esc(res.answer)}</div>`;
+      box.scrollTop = box.scrollHeight;
+    }
+
+    // Boot
+    Promise.all([
+      MoldUI.api("/api/slim/locations/simple").then(l => { allLocations = l; }),
+      MoldUI.api("/api/spares").then(s => { allSpares = s; })
+    ]).finally(() => loadDashboard());
+  </script>
+</body>
+</html>

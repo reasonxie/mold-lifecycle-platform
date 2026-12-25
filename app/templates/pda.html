@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+  <title>现场极简扫码端 · {{ app_title }}</title>
+  <link rel="stylesheet" href="/static/css/app.css">
+  <style>
+    body { background: #edf2f8; padding: 14px; display: flex; justify-content: center; }
+    .scan-shell {
+      width: 100%; max-width: 560px; background: #fff; border-radius: 18px;
+      box-shadow: 0 16px 40px rgba(14, 38, 66, 0.14); overflow: hidden;
+      border: 1.5px solid #cbd9ea;
+    }
+    .scan-head {
+      background: linear-gradient(95deg, #0c213a, #163a64); color: #fff;
+      padding: 15px 18px; display: flex; justify-content: space-between; align-items: center;
+    }
+    .banner { padding: 12px 16px; font-weight: 700; font-size: 14px; display: none; }
+    .banner.ok { display: block; background: #059669; color: #fff; }
+    .banner.warn { display: block; background: #d67b0c; color: #fff; }
+    .banner.err { display: block; background: #dc2626; color: #fff; }
+    .body { padding: 16px 18px 22px; }
+    .scan-input-row { display: flex; gap: 8px; margin-bottom: 10px; }
+    .scan-input-row input {
+      flex: 1; font-size: 16px; font-weight: 700; padding: 12px 14px;
+      border: 2px solid #1d63b8; border-radius: 10px;
+    }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+    .chip {
+      padding: 4px 10px; border-radius: 99px; font-size: 12px; font-weight: 600;
+      background: #eef5fe; color: #1d63b8; border: 1px solid #c8ddf7; cursor: pointer;
+    }
+    .chip.red { background: #fef2f2; color: #dc2626; border-color: #fecaca; }
+    .big-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 16px; }
+    .big-btn {
+      min-height: 70px; border-radius: 12px; border: 1.5px solid #d4e0ee;
+      background: #f8fafd; color: #0b2038; font-size: 14.5px; font-weight: 800;
+      cursor: pointer; padding: 10px 6px; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 3px; transition: all 0.15s;
+    }
+    .big-btn small { font-size: 11px; font-weight: 500; color: #5a6d82; }
+    .big-btn.active { background: #1d63b8; color: #fff; border-color: #1d63b8; box-shadow: 0 6px 16px rgba(29,99,184,0.28); }
+    .big-btn.active small { color: #dbeafe; }
+    .card-box {
+      background: #f8fafd; border: 1px solid #dde6f0; border-radius: 12px; padding: 15px;
+    }
+    .mold-brief {
+      border: 1.5px solid #c8ddf7; border-radius: 11px; padding: 12px 14px;
+      background: #fff; margin-bottom: 14px; display: none;
+    }
+    .ai-tip {
+      margin-top: 12px; background: #fef9ef; border: 1px solid #f4d39e;
+      border-radius: 10px; padding: 11px 13px; font-size: 13px;
+    }
+  </style>
+</head>
+<body>
+  <div class="scan-shell">
+    <div class="scan-head">
+      <div>
+        <div style="font-size:16px;font-weight:800;">现场极简扫码端（PDA / PAD / 手机通用）</div>
+        <div style="font-size:12px;color:#9cc0e6;">{{ user.full_name }} · {{ active_org_name }}</div>
+      </div>
+      <a href="/admin" class="term-link" style="padding:6px 12px;">返回 PC 端</a>
+    </div>
+
+    <div id="scan-banner" class="banner"></div>
+
+    <div class="body">
+      <div class="scan-input-row">
+        <input id="scan-code" type="text" placeholder="扫码或输入模具编号（回车）" autofocus>
+        <button class="btn btn-primary" style="min-height:48px;padding:0 18px;" onclick="lookup()">查模</button>
+      </div>
+
+      <div class="chips">
+        <span style="font-size:11.5px;color:#64748b;align-self:center;">快捷模拟码：</span>
+        <span class="chip" onclick="pick('MLD-INJ-0101')">MLD-INJ-0101</span>
+        <span class="chip" onclick="pick('MLD-INJ-0102')">MLD-INJ-0102</span>
+        <span class="chip red" onclick="pick('MLD-INJ-0103')">MLD-INJ-0103(超3万)</span>
+        <span class="chip" onclick="pick('MLD-ASM-0301')">MLD-ASM-0301</span>
+      </div>
+
+      <div id="mold-brief" class="mold-brief"></div>
+
+      <!-- ONLY 3 Big Touch Buttons -->
+      <div class="big-3">
+        <button class="big-btn active" id="b-loc" onclick="setTab('loc')">
+          ① 找模 / 改位置
+          <small>扫库位或机台</small>
+        </button>
+        <button class="big-btn" id="b-shot" onclick="setTab('shot')">
+          ② 扫码录模次
+          <small>自动算分级提醒</small>
+        </button>
+        <button class="big-btn" id="b-rep" onclick="setTab('rep')">
+          ③ 扫码报修
+          <small>同步看 AI 修法</small>
+        </button>
+      </div>
+
+      <!-- Mode 1: Find / Change Location -->
+      <div id="p-loc" class="card-box">
+        <div class="field" style="margin-bottom:10px;">
+          <label>模具编号</label>
+          <input id="f-loc-mold" class="input" placeholder="先扫模具码">
+        </div>
+        <div class="field" style="margin-bottom:12px;">
+          <label>扫入新位置（货架格位码或机台码）</label>
+          <input id="f-loc-target" list="loc-datalist" class="input" placeholder="如 PA-MLD-R01-L1-01 或 PA-INJ-M12">
+          <datalist id="loc-datalist"></datalist>
+        </div>
+        <button class="btn btn-primary" style="width:100%;min-height:48px;font-size:15px;" onclick="submitMove()">确认更新模具位置</button>
+      </div>
+
+      <!-- Mode 2: Record Shots -->
+      <div id="p-shot" class="card-box" style="display:none;">
+        <div class="field" style="margin-bottom:10px;">
+          <label>模具编号</label>
+          <input id="f-shot-mold" class="input" placeholder="先扫模具码">
+        </div>
+        <div class="form-row">
+          <div class="field">
+            <label>录入方式</label>
+            <select id="f-shot-mode" class="input">
+              <option value="DELTA_SHIFT">本班新增模次</option>
+              <option value="OUTPUT_PCS">本班产出件数（自动按穴数折算）</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>数值</label>
+            <input id="f-shot-val" type="number" class="input" value="1200">
+          </div>
+        </div>
+        <button class="btn btn-primary" style="width:100%;min-height:48px;font-size:15px;" onclick="submitShot()">提交模次记录</button>
+      </div>
+
+      <!-- Mode 3: Report Fault + AI Diagnosis -->
+      <div id="p-rep" class="card-box" style="display:none;">
+        <div class="field" style="margin-bottom:10px;">
+          <label>故障模具编号</label>
+          <input id="f-rep-mold" class="input" placeholder="先扫模具码">
+        </div>
+        <div class="field" style="margin-bottom:10px;">
+          <label>故障现象（支持语音输入法口述）</label>
+          <textarea id="f-rep-desc" rows="2" class="input" placeholder="例如：2号腔产品顶白，顶针发卡拉伤"></textarea>
+        </div>
+        <div style="display:flex;gap:8px;">
+          <button class="btn btn-danger" style="flex:1;min-height:48px;font-size:15px;" onclick="submitReport()">提交报修</button>
+          <button class="btn btn-amber" style="min-height:48px;" onclick="askAiFix()">看 AI 历史修法</button>
+        </div>
+        <div id="pda-ai-box"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/js/app.js"></script>
+  <script>
+    let curMold = null;
+
+    function banner(msg, type = "ok") {
+      const el = document.getElementById("scan-banner");
+      el.className = `banner ${type}`;
+      el.textContent = msg;
+    }
+
+    function setTab(t) {
+      ["loc", "shot", "rep"].forEach(k => {
+        document.getElementById(`b-${k}`).classList.toggle("active", k === t);
+        document.getElementById(`p-${k}`).style.display = k === t ? "block" : "none";
+      });
+    }
+
+    function pick(code) {
+      document.getElementById("scan-code").value = code;
+      lookup();
+    }
+
+    async function lookup() {
+      const code = document.getElementById("scan-code").value.trim();
+      if (!code) return;
+      try {
+        const m = await MoldUI.api(`/api/slim/mold/${encodeURIComponent(code)}/dossier`);
+        curMold = m;
+        ["f-loc-mold", "f-shot-mold", "f-rep-mold"].forEach(id => document.getElementById(id).value = m.mold_code);
+        const r = m.main_rule;
+        const progTxt = r ? (r.cycle_shots > 0 ? `${r.current_cycle_shots.toLocaleString()} / ${r.cycle_shots.toLocaleString()} 次` : `每 ${r.cycle_days} 天保养`) : "未设规则";
+        const box = document.getElementById("mold-brief");
+        box.style.display = "block";
+        box.innerHTML = `
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;">
+            <strong style="font-size:15px;">${MoldUI.esc(m.mold_code)} · ${MoldUI.esc(m.name)}</strong>
+            ${r ? MoldUI.alertBadge(r.alert_level) : ""}
+          </div>
+          <div style="font-size:13px;color:#475569;line-height:1.65;">
+            当前位置：<b style="color:#1d63b8;">${MoldUI.esc(m.current_location_code)}</b>（${MoldUI.esc(m.current_location_name)}）<br>
+            状态：<b>${MoldUI.esc(m.lifecycle_label)}</b> ｜ 模次：<b>${progTxt}</b>
+          </div>`;
+        if (m.overdue_locked) {
+          banner(`提醒：${m.mold_code} 已达保养红线（${progTxt}），请及时安排保养！`, "warn");
+        } else {
+          banner(`已找到：${m.mold_code} 当前在 ${m.current_location_code}`, "ok");
+        }
+      } catch (err) { banner(err.message, "err"); }
+    }
+
+    document.getElementById("scan-code").addEventListener("keydown", e => {
+      if (e.key === "Enter") { e.preventDefault(); lookup(); }
+    });
+
+    async function submitMove() {
+      try {
+        const res = await MoldUI.api("/api/slim/quick-move", {
+          method: "POST",
+          body: {
+            mold_code: document.getElementById("f-loc-mold").value.trim(),
+            target_location_code: document.getElementById("f-loc-target").value.trim()
+          }
+        });
+        banner(res.message, "ok");
+        lookup();
+      } catch (err) { banner(err.message, "err"); }
+    }
+
+    async function submitShot() {
+      try {
+        const res = await MoldUI.api("/api/shots/record", {
+          method: "POST",
+          body: {
+            mold_code: document.getElementById("f-shot-mold").value.trim(),
+            shift_code: "DAY",
+            source_type: "PDA",
+            input_mode: document.getElementById("f-shot-mode").value,
+            raw_value: Number(document.getElementById("f-shot-val").value || 0),
+            conflict_policy: "OVERWRITE"
+          }
+        });
+        banner(`模次已登记 +${res.delta_shots}，总模次 ${res.total_shots.toLocaleString()}` + (res.overdue_locked ? "（已达保养红线！）" : ""), res.overdue_locked ? "warn" : "ok");
+        lookup();
+      } catch (err) { banner(err.message, "err"); }
+    }
+
+    async function submitReport() {
+      const desc = document.getElementById("f-rep-desc").value.trim();
+      if (!desc) { banner("请简述故障现象", "warn"); return; }
+      try {
+        const res = await MoldUI.api("/api/repairs", {
+          method: "POST",
+          body: { mold_code: document.getElementById("f-rep-mold").value.trim(), urgency: "EMERGENCY_STOP", symptom_desc: desc }
+        });
+        banner(`报修成功（工单 ${res.order_no}），已推送至修模待办！`, "ok");
+        askAiFix();
+      } catch (err) { banner(err.message, "err"); }
+    }
+
+    async function askAiFix() {
+      const desc = document.getElementById("f-rep-desc").value.trim() || "顶针拉伤顶白";
+      const box = document.getElementById("pda-ai-box");
+      box.innerHTML = `<div class="ai-tip">AI 正在检索相似历史案例...</div>`;
+      try {
+        const res = await MoldUI.api("/api/ai/diagnose", {
+          method: "POST",
+          body: {
+            process_type: curMold ? curMold.process_type : "INJECTION",
+            material: curMold ? (curMold.process_attrs.material || "") : "",
+            symptom_text: desc,
+            mold_code: curMold ? curMold.mold_code : ""
+          }
+        });
+        const lines = [];
+        for (const ll of res.matched_lessons) {
+          lines.push(`<div style="color:#b91c1c;font-weight:700;margin-bottom:5px;">★ 经验卡片 [${MoldUI.esc(ll.ll_code)}]：${MoldUI.esc(ll.maintenance_guidance)}</div>`);
+        }
+        for (const c of res.similar_cases.slice(0, 2)) {
+          lines.push(`<div style="margin-bottom:5px;"><b>相似修法（${c.similarity}%）：</b>${MoldUI.esc(c.corrective_action)}<br><span style="color:#c26d0a;font-size:12px;">常换备件：${MoldUI.esc((c.recommended_spares||[]).join("、")||"无")}</span></div>`);
+        }
+        box.innerHTML = `<div class="ai-tip">${lines.join("") || "暂无相似历史修法，结单后将自动沉淀进知识库。"}</div>`;
+      } catch (err) { box.innerHTML = ""; }
+    }
+
+    MoldUI.api("/api/slim/locations/simple").then(list => {
+      document.getElementById("loc-datalist").innerHTML = list.map(l => `<option value="${l.location_code}">${l.name} (${l.zone_name})</option>`).join("");
+    }).catch(() => {});
+  </script>
+</body>
+</html>

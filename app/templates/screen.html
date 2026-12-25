@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>模具管理现场看板</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+      background: radial-gradient(circle at 82% 10%, #133055 0%, #081729 58%);
+      color: #e6f0fa; min-height: 100vh; padding: 20px 26px;
+    }
+    .top {
+      display: flex; justify-content: space-between; align-items: center;
+      border-bottom: 1px solid rgba(125, 175, 232, 0.25); padding-bottom: 12px; margin-bottom: 18px;
+    }
+    .title { font-size: 26px; font-weight: 800; color: #fff; }
+    .sub { font-size: 13px; color: #8cb4de; margin-top: 3px; }
+    .kpi-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 18px; }
+    .kpi {
+      background: rgba(16, 42, 74, 0.85); border: 1px solid rgba(114, 165, 224, 0.26);
+      border-radius: 13px; padding: 16px 20px; border-top: 4px solid #2b7de9;
+    }
+    .kpi.green { border-top-color: #10b981; }
+    .kpi.red { border-top-color: #ef4444; }
+    .kpi.amber { border-top-color: #f59e0b; }
+    .kpi-l { font-size: 14px; color: #9ab9db; }
+    .kpi-v { font-size: 38px; font-weight: 800; color: #fff; margin-top: 4px; }
+    .main-grid { display: grid; grid-template-columns: 1.45fr 1fr; gap: 18px; }
+    .box {
+      background: rgba(12, 33, 59, 0.88); border: 1px solid rgba(114, 165, 224, 0.24);
+      border-radius: 14px; padding: 18px;
+    }
+    .box-h {
+      font-size: 17px; font-weight: 800; color: #fff; margin-bottom: 12px;
+      display: flex; justify-content: space-between; align-items: center;
+      border-bottom: 1px solid rgba(255,255,255,0.08); padding-bottom: 8px;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th { text-align: left; color: #8eb3db; padding: 9px 8px; border-bottom: 1px solid rgba(255,255,255,0.1); font-size: 13px; }
+    td { padding: 10px 8px; border-bottom: 1px solid rgba(255,255,255,0.06); }
+    .lamp { display: inline-block; padding: 3px 10px; border-radius: 99px; font-weight: 800; font-size: 12px; }
+    .lamp.RED { background: #dc2626; color: #fff; }
+    .lamp.ORANGE { background: #d97706; color: #fff; }
+    .lamp.YELLOW { background: #ca8a04; color: #fff; }
+    .alarm {
+      padding: 11px 13px; border-radius: 9px; margin-bottom: 10px; font-size: 13.5px; line-height: 1.5;
+      background: rgba(220, 38, 38, 0.14); border-left: 4px solid #ef4444;
+    }
+    .alarm.warn { background: rgba(245, 158, 11, 0.14); border-left-color: #f59e0b; }
+    select, a.back {
+      background: rgba(255,255,255,0.1); color: #fff; border: 1px solid rgba(148,184,224,0.35);
+      border-radius: 8px; padding: 6px 12px; font-size: 13px; text-decoration: none;
+    }
+    option { color: #0b2038; }
+  </style>
+</head>
+<body>
+  <div class="top">
+    <div>
+      <div class="title">模具全生命周期现场监控看板</div>
+      <div class="sub">位置 · 模次三级提醒 · 维修与备件缺料 ｜ 每 15 秒自动刷新</div>
+    </div>
+    <div style="display:flex;align-items:center;gap:12px;">
+      <select id="screen-org" onchange="loadScreen()">
+        {% for o in orgs %}
+        <option value="{{ o.org_id }}" {% if o.org_id == screen_org_id %}selected{% endif %}>{{ o.org_name }}</option>
+        {% endfor %}
+      </select>
+      <div id="live-clock" style="font-size:18px;font-weight:700;color:#f5ba58;"></div>
+      <a href="/admin" class="back">返回管理端</a>
+    </div>
+  </div>
+
+  <div class="kpi-row" id="scr-kpis"></div>
+
+  <div class="main-grid">
+    <div class="box">
+      <div class="box-h">
+        <span>模次与周期分级预警（2.5万黄 / 2.8万橙 / 3.0万红）</span>
+        <span style="font-size:12.5px;color:#9ab9db;">按紧急度排序</span>
+      </div>
+      <table>
+        <thead><tr><th>预警</th><th>模具编号 / 名称</th><th>工艺</th><th>当前 / 周期</th><th>当前位置</th></tr></thead>
+        <tbody id="scr-alerts-body"></tbody>
+      </table>
+    </div>
+
+    <div style="display:flex;flex-direction:column;gap:16px;">
+      <div class="box">
+        <div class="box-h"><span>待修 / 保养模具</span><span style="font-size:12.5px;color:#fbbf24;">急修置顶</span></div>
+        <div id="scr-tasks"></div>
+      </div>
+      <div class="box">
+        <div class="box-h"><span>备件低库存与异常提醒</span><span style="font-size:12.5px;color:#f87171;">须及时补货</span></div>
+        <div id="scr-alarms"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/js/app.js"></script>
+  <script>
+    function tick() { document.getElementById("live-clock").textContent = new Date().toLocaleString("zh-CN", { hour12: false }); }
+    setInterval(tick, 1000); tick();
+
+    async function loadScreen() {
+      const org = document.getElementById("screen-org").value;
+      const d = await MoldUI.api(`/api/dashboard/summary?org_id=${encodeURIComponent(org)}`);
+      const k = d.kpis;
+      document.getElementById("scr-kpis").innerHTML = `
+        <div class="kpi"><div class="kpi-l">在管模具总数</div><div class="kpi-v">${k.total}</div></div>
+        <div class="kpi green"><div class="kpi-l">生产使用中</div><div class="kpi-v">${k.in_production}</div></div>
+        <div class="kpi red"><div class="kpi-l">维修 / 保养中</div><div class="kpi-v">${k.in_repair_pm}</div></div>
+        <div class="kpi amber"><div class="kpi-l">模次周期预警</div><div class="kpi-v">${k.alert_count}</div></div>
+      `;
+
+      document.getElementById("scr-alerts-body").innerHTML = d.alert_queue.map(a => {
+        const prog = a.cycle_shots > 0 ? `${a.current_cycle_shots.toLocaleString()} / ${a.cycle_shots.toLocaleString()}` : `${a.cycle_days} 天周期预警`;
+        return `<tr>
+          <td><span class="lamp ${a.alert_level}">${a.alert_level === 'RED' ? '红灯超限' : (a.alert_level === 'ORANGE' ? '橙灯排程' : '黄灯提醒')}</span></td>
+          <td><b>${MoldUI.esc(a.mold_code)}</b> <span style="color:#9ab9db;font-size:12.5px;">${MoldUI.esc(a.name)}</span></td>
+          <td style="white-space:nowrap;">${MoldUI.procLabel(a.process_type)}</td>
+          <td style="white-space:nowrap;font-weight:700;">${prog}</td>
+          <td style="white-space:nowrap;color:#7dd3fc;">${MoldUI.esc(a.location)}</td>
+        </tr>`;
+      }).join("") || `<tr><td colspan="5" style="text-align:center;color:#9ab9db;padding:24px;">当前全部模具模次正常</td></tr>`;
+
+      document.getElementById("scr-tasks").innerHTML = d.active_tasks.slice(0, 5).map(t => `
+        <div class="alarm ${t.kind === 'REPAIR' ? '' : 'warn'}">
+          <b>[${t.kind === 'REPAIR' ? '维修' : (t.kind === 'PM' ? '保养' : '试模')}] ${MoldUI.esc(t.mold_code)}</b>
+          <span style="float:right;color:#fbbf24;font-weight:700;">已耗时 ${t.elapsed_min} min</span>
+          <div style="font-size:12.5px;color:#cbd5e1;margin-top:3px;">${MoldUI.esc(t.detail)} · 负责：${MoldUI.esc(t.assignee)}</div>
+        </div>
+      `).join("") || `<div style="color:#34d399;">当前无待修/待保养模具</div>`;
+
+      const blocks = [];
+      for (const s of d.shortages.filter(x => x.net_shortage > 0).slice(0, 4)) {
+        blocks.push(`<div class="alarm"><b>【备件缺口】${MoldUI.esc(s.name)}（${MoldUI.esc(s.part_code)}）</b><br>当前库存 ${s.stock_qty}，安全下限 ${s.safety_stock}，净缺 <b>${s.net_shortage}</b></div>`);
+      }
+      for (const c of d.anomalies.transit_lost_2h) {
+        blocks.push(`<div class="alarm warn"><b>【位置提醒】${MoldUI.esc(c)}</b> 已出库超 2 小时未确认机台位置</div>`);
+      }
+      document.getElementById("scr-alarms").innerHTML = blocks.join("") || `<div style="color:#34d399;">备件库存充足，无位置异常</div>`;
+    }
+    loadScreen();
+    setInterval(loadScreen, 15000);
+  </script>
+</body>
+</html>
